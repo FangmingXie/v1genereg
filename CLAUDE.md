@@ -37,7 +37,7 @@ v1genereg/
 
 ## Environment
 
-- Use this conda env to run this project: `chrombpnet`
+- Use this conda env to run this project: `chrombpnet_mt`
 
 ## .gitignore Notes
 
