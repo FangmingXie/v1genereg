@@ -7,15 +7,23 @@ from chrombpnet.helpers.generate_reports import make_html
 PROJECT_ROOT = "/data/qlyu/project/v1genereg"
 
 
+def make_model_tag(samples, temporal_lam):
+    tag = "multitask_" + "_".join(samples)
+    if temporal_lam > 0.0:
+        tag += f"_lam{temporal_lam:.2e}"
+    return tag
+
+
 def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument('--samples', nargs='+', required=True)
+    p.add_argument('--lambda', dest='temporal_lam', type=float, default=0.0)
     return p.parse_args()
 
 
 def main():
     args = parse_args()
-    MODEL_TAG    = "multitask_" + "_".join(args.samples)
+    MODEL_TAG    = make_model_tag(args.samples, args.temporal_lam)
     OUTDIR       = os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models", MODEL_TAG)
     METRICS_JSON = os.path.join(OUTDIR, "evaluation/chrombpnet_metrics.json")
     NUM_TASKS    = len(args.samples)

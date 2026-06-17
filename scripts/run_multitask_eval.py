@@ -38,9 +38,17 @@ NARROWPEAK_SCHEMA = ["chr", "start", "end", "1", "2", "3", "4", "5", "6", "summi
 # Helpers
 # ---------------------------------------------------------------------------
 
+def make_model_tag(samples, temporal_lam):
+    tag = "multitask_" + "_".join(samples)
+    if temporal_lam > 0.0:
+        tag += f"_lam{temporal_lam:.2e}"
+    return tag
+
+
 def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument('--samples', nargs='+', required=True)
+    p.add_argument('--lambda', dest='temporal_lam', type=float, default=0.0)
     return p.parse_args()
 
 
@@ -122,7 +130,7 @@ def evaluate_model(model, test_peaks, test_nonpeaks, eval_dir, bw_files, num_tas
 
 def main():
     args = parse_args()
-    MODEL_TAG = "multitask_" + "_".join(args.samples)
+    MODEL_TAG = make_model_tag(args.samples, args.temporal_lam)
     BW_FILES  = [
         os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models", s, "auxiliary/data_unstranded.bw")
         for s in args.samples
