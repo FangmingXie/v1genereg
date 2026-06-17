@@ -4,7 +4,7 @@ set -euo pipefail
 # Ablation over temporal regularisation lambda values.
 # Run from project root (same convention as s12/s13).
 SAMPLES=("P8" "P14" "P21")
-LAMBDAS=(0.0 0.01 0.1 1.0)
+LAMBDAS=(0.0 0.01 0.1 1.0 10.0 100.0)
 
 source /home/qlyu/miniforge3/etc/profile.d/conda.sh
 conda activate chrombpnet_mt
