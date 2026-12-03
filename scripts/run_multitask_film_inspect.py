@@ -15,7 +15,7 @@ import pandas as pd
 from scipy.stats import pearsonr
 import tensorflow as tf
 
-from multitask_common import (make_model_tag, add_model_args, register_custom_objects,
+from multitask_common import (tag_from_args, add_model_args, register_custom_objects,
                               load_multitask_model, PROJECT_ROOT, MODELS_DIR)
 from tensorflow.keras.models import load_model
 from chrombpnet.training.models.chrombpnet_with_bias_model import build_single_task_nobias
@@ -175,7 +175,7 @@ def interpolation(model_params, nobias_h5, emb, samples, held_out):
 
 def main():
     args = parse_args()
-    MODEL_TAG   = make_model_tag(args.samples, args.conditioning, args.temporal_lam)
+    MODEL_TAG   = tag_from_args(args)
     OUTDIR      = os.path.join(MODELS_DIR, MODEL_TAG)
     MODEL_H5    = os.path.join(OUTDIR, "models/multitask_chrombpnet.h5")
     NOBIAS_H5   = os.path.join(OUTDIR, "models/multitask_chrombpnet_nobias.h5")

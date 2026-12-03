@@ -4,7 +4,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from multitask_common import make_model_tag, add_model_args, load_multitask_model
+from multitask_common import tag_from_args, add_model_args, load_multitask_model
 from chrombpnet.training.data_generators.batchgen_generator import ChromBPNetBatchGenerator
 import chrombpnet.training.metrics as metrics
 
@@ -114,7 +114,7 @@ def evaluate_model(model, test_peaks, test_nonpeaks, eval_dir, bw_files, num_tas
 
 def main():
     args = parse_args()
-    MODEL_TAG = make_model_tag(args.samples, args.conditioning, args.temporal_lam)
+    MODEL_TAG = tag_from_args(args)
     BW_FILES  = [
         os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models", s, "auxiliary/data_unstranded.bw")
         for s in args.samples

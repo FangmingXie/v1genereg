@@ -1,7 +1,7 @@
 import argparse
 import os, json, types, subprocess
 
-from multitask_common import make_model_tag, add_model_args, register_custom_objects
+from multitask_common import tag_from_args, add_model_args, register_custom_objects
 import inspect
 import numpy as np
 import pandas as pd
@@ -47,7 +47,7 @@ class SliceTask(tf.keras.layers.Layer):
 
 def main():
     args = parse_args()
-    MODEL_TAG       = make_model_tag(args.samples, args.conditioning, args.temporal_lam)
+    MODEL_TAG       = tag_from_args(args)
     OUTDIR          = os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models", MODEL_TAG)
     MODEL_NOBIAS_H5 = os.path.join(OUTDIR, "models/multitask_chrombpnet_nobias.h5")
     PARAMS_JSON     = os.path.join(OUTDIR, "models/model_params.json")

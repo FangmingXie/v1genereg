@@ -9,7 +9,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from scipy.stats import pearsonr, spearmanr
 
-from multitask_common import make_model_tag, add_model_args, load_multitask_model
+from multitask_common import tag_from_args, add_model_args, load_multitask_model
 from chrombpnet.training.data_generators.batchgen_generator import ChromBPNetBatchGenerator
 
 # ---------------------------------------------------------------------------
@@ -209,7 +209,7 @@ def print_report(samples, metrics_dict):
 
 def main():
     args = parse_args()
-    MODEL_TAG = make_model_tag(args.samples, args.conditioning, args.temporal_lam)
+    MODEL_TAG = tag_from_args(args)
     BW_FILES  = [os.path.join(MODELS_DIR, s, "auxiliary/data_unstranded.bw") for s in args.samples]
     OUTDIR    = os.path.join(MODELS_DIR, MODEL_TAG)
     MODEL_H5  = os.path.join(OUTDIR, "models/multitask_chrombpnet.h5")

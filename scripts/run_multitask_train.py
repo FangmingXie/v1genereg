@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import tensorflow.keras.callbacks as tfcallbacks
 
-from multitask_common import make_model_tag, add_model_args, MODELS_DIR
+from multitask_common import tag_from_args, make_model_tag, add_model_args, load_multitask_model, MODELS_DIR
 from chrombpnet.training.models.chrombpnet_with_bias_model import (
     getModelGivenModelOptionsAndWeightInits, save_model_without_bias
 )
@@ -44,6 +44,10 @@ TRAIN_PARAMS = types.SimpleNamespace(
     batch_size=64,
 )
 
+# Warm start (FiLM modes): fine-tune from the trained λ=0 heads model instead of training from scratch
+WARM_START_EPOCHS     = 5
+WARM_START_EARLY_STOP = 2
+
 MAX_JITTER            = 500
 NEGATIVE_SAMPLING_RATIO = 0.1
 
@@ -56,7 +60,36 @@ NARROWPEAK_SCHEMA = ["chr", "start", "end", "1", "2", "3", "4", "5", "6", "summi
 def parse_args():
     p = add_model_args(argparse.ArgumentParser())
     p.add_argument('--embed-dim', type=int, default=8, help='condition embedding size (FiLM modes)')
-    return p.parse_args()
+    args = p.parse_args()
+    if args.warm_start and args.conditioning == 'heads':
+        raise ValueError("--warm-start needs a FiLM conditioning mode (film_all or film_output)")
+    return args
+
+
+def warm_start_from_heads(model, heads_h5, X):
+    """Copy the trunk of a trained per-task-heads model and average its heads into the shared head.
+    FiLM layers stay at identity, so every condition starts out predicting the mean of the old heads."""
+    src = load_multitask_model(heads_h5).get_layer('model_wo_bias')
+    dst = model.get_layer('model_wo_bias')
+    n_dil = int(MODEL_PARAMS['n_dil_layers'])
+    trunk = ['wo_bias_bpnet_1st_conv'] + [f'wo_bias_bpnet_{i}conv' for i in range(1, n_dil + 1)]
+    heads = ['wo_bias_bpnet_prof_out_precrop', 'wo_bias_bpnet_logcount_predictions']
+    for name in trunk:
+        dst.get_layer(name).set_weights(src.get_layer(name).get_weights())
+    for name in heads:
+        kernel, bias = src.get_layer(name).get_weights()
+        dst.get_layer(name).set_weights([kernel.mean(axis=-1, keepdims=True), bias.mean(axis=-1, keepdims=True)])
+
+    src_prof, src_counts = src.predict(X)
+    dst_prof, dst_counts = dst.predict(X)
+    # Tolerance 1e-3 relative: on Ampere/Ada GPUs TF runs matmuls in TF32 by default (~1e-4 relative error
+    # measured on the counts head); on CPU the copy is exact to ~1e-6. A wrong copy gives errors of order 1.
+    for name, d, s_ in [('profile', dst_prof, src_prof.mean(axis=-1, keepdims=True)),
+                        ('counts', dst_counts, src_counts.mean(axis=-1, keepdims=True))]:
+        err = np.abs(d - s_).max() / np.abs(s_).max()
+        if err > 1e-3:
+            raise RuntimeError(f"Warm start check failed: {name} differs from mean of heads by {err:.2e} (relative)")
+    print(f"Warm start from {heads_h5}: every condition = mean of heads (checked on {len(X)} sequences)")
 
 
 def save_condition_embeddings(model, samples, tsv_file):
@@ -95,7 +128,7 @@ def make_generator(peak_regions, nonpeak_regions, mode, bw_files):
 
 def main():
     args = parse_args()
-    MODEL_TAG = make_model_tag(args.samples, args.conditioning, args.temporal_lam)
+    MODEL_TAG = tag_from_args(args)
     BW_FILES  = [os.path.join(MODELS_DIR, s, "auxiliary/data_unstranded.bw") for s in args.samples]
     OUTDIR    = os.path.join(MODELS_DIR, MODEL_TAG)
     PARAMS_JSON    = os.path.join(OUTDIR, 'models', 'model_params.json')
@@ -109,11 +142,17 @@ def main():
     MODEL_PARAMS['conditioning']        = args.conditioning
     MODEL_PARAMS['embed_dim']           = args.embed_dim
 
+    HEADS_H5 = os.path.join(MODELS_DIR, make_model_tag(args.samples, 'heads', 0.0), 'models/multitask_chrombpnet.h5')
+    EPOCHS     = WARM_START_EPOCHS     if args.warm_start else TRAIN_PARAMS.epochs
+    EARLY_STOP = WARM_START_EARLY_STOP if args.warm_start else TRAIN_PARAMS.early_stop
+
     os.makedirs(os.path.join(OUTDIR, 'models'), exist_ok=True)
     output_prefix = os.path.join(OUTDIR, 'models', 'multitask_chrombpnet')
 
     with open(PARAMS_JSON, 'w') as f:
-        json.dump({**MODEL_PARAMS, 'samples': args.samples, 'seed': TRAIN_PARAMS.seed}, f, indent=2)
+        json.dump({**MODEL_PARAMS, 'samples': args.samples, 'seed': TRAIN_PARAMS.seed,
+                   'epochs': EPOCHS, 'early_stop': EARLY_STOP,
+                   'warm_start_from': HEADS_H5 if args.warm_start else None}, f, indent=2)
 
     splits = json.load(open(SPLITS))
 
@@ -135,13 +174,16 @@ def main():
     train_gen = make_generator(train_peaks, train_nonpeaks, 'train', BW_FILES)
     valid_gen = make_generator(valid_peaks, valid_nonpeaks, 'valid', BW_FILES)
 
+    if args.warm_start:
+        warm_start_from_heads(model, HEADS_H5, valid_gen[0][0])
+
     # Callbacks
     checkpointer = tfcallbacks.ModelCheckpoint(
         filepath=output_prefix + '.h5', monitor='val_loss', mode='min',
         verbose=1, save_best_only=True
     )
     earlystopper = tfcallbacks.EarlyStopping(
-        monitor='val_loss', mode='min', patience=TRAIN_PARAMS.early_stop,
+        monitor='val_loss', mode='min', patience=EARLY_STOP,
         verbose=1, restore_best_weights=True
     )
     csvlogger = tfcallbacks.CSVLogger(output_prefix + '.log', append=False)
@@ -150,7 +192,7 @@ def main():
     model.fit(
         train_gen,
         validation_data=valid_gen,
-        epochs=TRAIN_PARAMS.epochs,
+        epochs=EPOCHS,
         verbose=1,
         callbacks=[checkpointer, earlystopper, csvlogger],
     )

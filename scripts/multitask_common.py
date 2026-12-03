@@ -19,19 +19,27 @@ TAG_PREFIX = {'heads': 'multitask', 'film_all': 'multitask_filmall', 'film_outpu
 assert set(TAG_PREFIX) == set(CONDITIONING_MODES)
 
 
-def make_model_tag(samples, conditioning='heads', temporal_lam=0.0):
+def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=False):
     tag = TAG_PREFIX[conditioning] + "_" + "_".join(samples)
     if temporal_lam > 0.0:
         tag += f"_lam{temporal_lam:.2e}"
+    if warm_start:
+        tag += "_warm"
     return tag
 
 
+def tag_from_args(args):
+    return make_model_tag(args.samples, args.conditioning, args.temporal_lam, args.warm_start)
+
+
 def add_model_args(parser):
-    """--samples, --conditioning, --lambda: everything make_model_tag() needs."""
+    """--samples, --conditioning, --lambda, --warm-start: everything make_model_tag() needs."""
     parser.add_argument('--samples', nargs='+', required=True,
                         help='sample names in chronological order (one task each)')
     parser.add_argument('--conditioning', choices=CONDITIONING_MODES, default='heads')
     parser.add_argument('--lambda', dest='temporal_lam', type=float, default=0.0)
+    parser.add_argument('--warm-start', action='store_true',
+                        help='FiLM modes: initialise from the trained λ=0 heads model of the same samples')
     return parser
 
 
