@@ -1,21 +1,12 @@
 import argparse
 import os
-import sys
 import numpy as np
 
-sys.path.insert(0, '/data/qlyu/code/chrombpnet_multitask')
-
-from tensorflow.keras.models import load_model
-from tensorflow.keras.utils import get_custom_objects
-from chrombpnet.training.utils.losses import multinomial_nll
-import tensorflow as tf
+from multitask_common import make_model_tag, load_multitask_model, MODELS_DIR
 
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
-PROJECT_ROOT = "/data/qlyu/project/v1genereg"
-MODELS_DIR   = os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models")
-
 PROF_LAYER   = 'wo_bias_bpnet_prof_out_precrop'
 COUNTS_LAYER = 'wo_bias_bpnet_logcount_predictions'
 
@@ -32,20 +23,12 @@ def parse_args():
     return p.parse_args()
 
 
-def make_model_tag(samples, lam):
-    tag = "multitask_" + "_".join(samples)
-    if lam > 0.0:
-        tag += f"_lam{lam:.2e}"
-    return tag
-
-
 def normalised(v):
     return v / (np.linalg.norm(v) + EPS)
 
 
 def head_distances(model_h5, num_tasks):
-    get_custom_objects().update({"multinomial_nll": multinomial_nll, "tf": tf})
-    model = load_model(model_h5, compile=False)
+    model = load_multitask_model(model_h5)
     inner = model.get_layer("model_wo_bias")
 
     prof_W   = inner.get_layer(PROF_LAYER).kernel.numpy()    # [75, filters, num_tasks]
@@ -88,7 +71,7 @@ def main():
     print("-" * (12 + 26 * len(adjacency)))
 
     for lam in args.lambdas:
-        tag     = make_model_tag(args.samples, lam)
+        tag     = make_model_tag(args.samples, 'heads', lam)
         model_h5 = os.path.join(MODELS_DIR, tag, "models/multitask_chrombpnet.h5")
         if not os.path.exists(model_h5):
             print(f"{lam:>10.2e}  [model not found: {model_h5}]")

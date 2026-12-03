@@ -1,6 +1,5 @@
 import argparse
 import os
-import sys
 import json
 import gzip
 import numpy as np
@@ -9,13 +8,8 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from scipy.stats import pearsonr, spearmanr
-import tensorflow as tf
-from tensorflow.keras.models import load_model
-from tensorflow.keras.utils import get_custom_objects
 
-sys.path.insert(0, '/data/qlyu/code/chrombpnet_multitask')
-
-from chrombpnet.training.utils.losses import multinomial_nll
+from multitask_common import make_model_tag, add_model_args, load_multitask_model
 from chrombpnet.training.data_generators.batchgen_generator import ChromBPNetBatchGenerator
 
 # ---------------------------------------------------------------------------
@@ -47,18 +41,8 @@ NARROWPEAK_SCHEMA = ["chr", "start", "end", "1", "2", "3", "4", "5", "6", "summi
 # Helpers
 # ---------------------------------------------------------------------------
 
-def make_model_tag(samples, temporal_lam):
-    tag = "multitask_" + "_".join(samples)
-    if temporal_lam > 0.0:
-        tag += f"_lam{temporal_lam:.2e}"
-    return tag
-
-
 def parse_args():
-    p = argparse.ArgumentParser()
-    p.add_argument('--samples', nargs='+', required=True)
-    p.add_argument('--lambda', dest='temporal_lam', type=float, default=0.0)
-    return p.parse_args()
+    return add_model_args(argparse.ArgumentParser()).parse_args()
 
 
 def load_regions(bed_file, mode, splits):
@@ -225,7 +209,7 @@ def print_report(samples, metrics_dict):
 
 def main():
     args = parse_args()
-    MODEL_TAG = make_model_tag(args.samples, args.temporal_lam)
+    MODEL_TAG = make_model_tag(args.samples, args.conditioning, args.temporal_lam)
     BW_FILES  = [os.path.join(MODELS_DIR, s, "auxiliary/data_unstranded.bw") for s in args.samples]
     OUTDIR    = os.path.join(MODELS_DIR, MODEL_TAG)
     MODEL_H5  = os.path.join(OUTDIR, "models/multitask_chrombpnet.h5")
@@ -240,8 +224,7 @@ def main():
         raise ValueError(f"cross evaluation needs at least 2 samples, got {args.samples}")
     os.makedirs(EVAL_DIR, exist_ok=True)
 
-    get_custom_objects().update({"multinomial_nll": multinomial_nll, "tf": tf})
-    model = load_model(MODEL_H5, compile=False)
+    model = load_multitask_model(MODEL_H5)
     print(f"Loaded model from {MODEL_H5}")
 
     splits = json.load(open(SPLITS))

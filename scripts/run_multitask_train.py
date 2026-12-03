@@ -1,14 +1,12 @@
 import argparse
 import os
-import sys
 import json
 import types
 import numpy as np
 import pandas as pd
 import tensorflow.keras.callbacks as tfcallbacks
 
-sys.path.insert(0, '/data/qlyu/code/chrombpnet_multitask')
-
+from multitask_common import make_model_tag, add_model_args, MODELS_DIR
 from chrombpnet.training.models.chrombpnet_with_bias_model import (
     getModelGivenModelOptionsAndWeightInits, save_model_without_bias
 )
@@ -55,18 +53,17 @@ NARROWPEAK_SCHEMA = ["chr", "start", "end", "1", "2", "3", "4", "5", "6", "summi
 # Helpers
 # ---------------------------------------------------------------------------
 
-def make_model_tag(samples, temporal_lam):
-    tag = "multitask_" + "_".join(samples)
-    if temporal_lam > 0.0:
-        tag += f"_lam{temporal_lam:.2e}"
-    return tag
-
-
 def parse_args():
-    p = argparse.ArgumentParser()
-    p.add_argument('--samples', nargs='+', required=True)
-    p.add_argument('--lambda', dest='temporal_lam', type=float, default=0.0)
+    p = add_model_args(argparse.ArgumentParser())
+    p.add_argument('--embed-dim', type=int, default=8, help='condition embedding size (FiLM modes)')
     return p.parse_args()
+
+
+def save_condition_embeddings(model, samples, tsv_file):
+    emb = model.get_layer('model_wo_bias').get_layer('wo_bias_condition_embedding').get_weights()[0]
+    assert emb.shape[0] == len(samples), (emb.shape, samples)
+    df = pd.DataFrame(emb, index=samples, columns=[f'dim{k}' for k in range(emb.shape[1])])
+    df.to_csv(tsv_file, sep='\t')
 
 
 def load_regions(bed_file, mode, splits):
@@ -98,21 +95,25 @@ def make_generator(peak_regions, nonpeak_regions, mode, bw_files):
 
 def main():
     args = parse_args()
-    MODEL_TAG = make_model_tag(args.samples, args.temporal_lam)
-    BW_FILES  = [
-        os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models", s, "auxiliary/data_unstranded.bw")
-        for s in args.samples
-    ]
-    OUTDIR    = os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models", MODEL_TAG)
+    MODEL_TAG = make_model_tag(args.samples, args.conditioning, args.temporal_lam)
+    BW_FILES  = [os.path.join(MODELS_DIR, s, "auxiliary/data_unstranded.bw") for s in args.samples]
+    OUTDIR    = os.path.join(MODELS_DIR, MODEL_TAG)
+    PARAMS_JSON    = os.path.join(OUTDIR, 'models', 'model_params.json')
+    EMBEDDINGS_TSV = os.path.join(OUTDIR, 'models', 'condition_embeddings.tsv')
     NUM_TASKS = len(BW_FILES)
 
     # IMPORTANT: --samples must be in chronological order; adjacency is derived by index.
     adjacency = [(i, i + 1) for i in range(NUM_TASKS - 1)]
     MODEL_PARAMS['temporal_reg_lambda'] = args.temporal_lam
     MODEL_PARAMS['temporal_adjacency']  = adjacency
+    MODEL_PARAMS['conditioning']        = args.conditioning
+    MODEL_PARAMS['embed_dim']           = args.embed_dim
 
     os.makedirs(os.path.join(OUTDIR, 'models'), exist_ok=True)
     output_prefix = os.path.join(OUTDIR, 'models', 'multitask_chrombpnet')
+
+    with open(PARAMS_JSON, 'w') as f:
+        json.dump({**MODEL_PARAMS, 'samples': args.samples, 'seed': TRAIN_PARAMS.seed}, f, indent=2)
 
     splits = json.load(open(SPLITS))
 
@@ -156,6 +157,8 @@ def main():
 
     model.save(output_prefix + '.h5')
     save_model_without_bias(model, output_prefix)
+    if args.conditioning != 'heads':
+        save_condition_embeddings(model, args.samples, EMBEDDINGS_TSV)
 
     print(f"Training complete. Model saved to {output_prefix}.h5")
 

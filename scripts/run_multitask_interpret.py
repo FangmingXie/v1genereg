@@ -1,13 +1,13 @@
 import argparse
-import os, sys, json, types, subprocess
-sys.path.insert(0, '/data/qlyu/code/chrombpnet_multitask')
+import os, json, types, subprocess
 
+from multitask_common import make_model_tag, add_model_args, register_custom_objects
 import inspect
 import numpy as np
 import pandas as pd
 import tensorflow as tf
 from tensorflow.keras.models import load_model, Model
-from chrombpnet.training.utils.losses import multinomial_nll
+from chrombpnet.training.models.chrombpnet_with_bias_model import build_single_task_nobias
 from chrombpnet.evaluation.interpret import interpret
 from chrombpnet.evaluation.marginal_footprints import marginal_footprinting
 from chrombpnet.evaluation.modisco import convert_html_to_pdf
@@ -29,18 +29,8 @@ TN5_MOTIFS      = [["tn5_1","GCACAGTACAGAGCTG"], ["tn5_2","GTGCACAGTTCTAGAGTGTGC
                    ["tn5_5","CTGCACAGTGTAGAGTTGTGC"]]
 
 
-def make_model_tag(samples, temporal_lam):
-    tag = "multitask_" + "_".join(samples)
-    if temporal_lam > 0.0:
-        tag += f"_lam{temporal_lam:.2e}"
-    return tag
-
-
 def parse_args():
-    p = argparse.ArgumentParser()
-    p.add_argument('--samples', nargs='+', required=True)
-    p.add_argument('--lambda', dest='temporal_lam', type=float, default=0.0)
-    return p.parse_args()
+    return add_model_args(argparse.ArgumentParser()).parse_args()
 
 
 class SliceTask(tf.keras.layers.Layer):
@@ -57,9 +47,10 @@ class SliceTask(tf.keras.layers.Layer):
 
 def main():
     args = parse_args()
-    MODEL_TAG       = make_model_tag(args.samples, args.temporal_lam)
+    MODEL_TAG       = make_model_tag(args.samples, args.conditioning, args.temporal_lam)
     OUTDIR          = os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models", MODEL_TAG)
     MODEL_NOBIAS_H5 = os.path.join(OUTDIR, "models/multitask_chrombpnet_nobias.h5")
+    PARAMS_JSON     = os.path.join(OUTDIR, "models/model_params.json")
     METRICS_JSON    = os.path.join(OUTDIR, "evaluation/chrombpnet_metrics.json")
     SUBSAMPLE_PEAKS = os.path.join(OUTDIR, "auxiliary/30K_subsample_peaks.bed")
     MOTIF_TSV       = os.path.join(OUTDIR, "auxiliary/motif_to_pwm.tsv")
@@ -75,24 +66,35 @@ def main():
         f"File: {inspect.getfile(_mh)}"
     )
 
-    for p in [GENOME, PEAKS, NONPEAKS, SPLITS, MODEL_NOBIAS_H5, METRICS_JSON]:
+    for p in [GENOME, PEAKS, NONPEAKS, SPLITS, MODEL_NOBIAS_H5, METRICS_JSON] + \
+             ([PARAMS_JSON] if args.conditioning != 'heads' else []):
         assert os.path.exists(p), f"Missing required input: {p}"
     os.makedirs(os.path.join(OUTDIR, 'models'), exist_ok=True)
     os.makedirs(os.path.join(OUTDIR, 'auxiliary/interpret_subsample'), exist_ok=True)
     os.makedirs(os.path.join(OUTDIR, 'evaluation'), exist_ok=True)
 
-    # Step 1 — Build per-task slice models
-    nobias = load_model(MODEL_NOBIAS_H5, compile=False,
-                        custom_objects={'multinomial_nll': multinomial_nll, 'tf': tf})
+    # Step 1 — Build per-task models: profile [B, L], counts [B].
+    #   heads: slice task i out of the multitask no-bias model.
+    #   FiLM:  rebuild the no-bias model with condition i baked in (no batch tiling in the DeepSHAP graph).
+    register_custom_objects()
+    tf.keras.utils.get_custom_objects()['SliceTask'] = SliceTask
+    if args.conditioning == 'heads':
+        nobias = load_model(MODEL_NOBIAS_H5, compile=False)
+    else:
+        model_params = json.load(open(PARAMS_JSON))
+        if model_params['conditioning'] != args.conditioning or model_params['samples'] != args.samples:
+            raise ValueError(f"{PARAMS_JSON} does not match --conditioning/--samples: {model_params}")
     for i in range(NUM_TASKS):
-        profile_i = SliceTask(i, name=f'profile_task_{i}')(nobias.outputs[0])
-        counts_i  = SliceTask(i, name=f'counts_task_{i}')(nobias.outputs[1])
-        task_model = Model(inputs=nobias.inputs, outputs=[profile_i, counts_i])
+        if args.conditioning == 'heads':
+            profile_i = SliceTask(i, name=f'profile_task_{i}')(nobias.outputs[0])
+            counts_i  = SliceTask(i, name=f'counts_task_{i}')(nobias.outputs[1])
+            task_model = Model(inputs=nobias.inputs, outputs=[profile_i, counts_i])
+        else:
+            task_model = build_single_task_nobias(model_params, NUM_TASKS, i, MODEL_NOBIAS_H5)
         task_model_path = os.path.join(OUTDIR, f'models/task_{i}_nobias.h5')
         task_model.save(task_model_path)
 
-        m = load_model(task_model_path, compile=False,
-                       custom_objects={'multinomial_nll': multinomial_nll, 'tf': tf, 'SliceTask': SliceTask})
+        m = load_model(task_model_path, compile=False)
         assert m.outputs[0].shape[-1] == OUTPUT_LEN and len(m.outputs[1].shape) == 1, \
             f"Slice model task_{i} has unexpected output shapes: {[str(o.shape) for o in m.outputs]}"
         print(f"task {i} slice model verified: {[str(o.shape) for o in m.outputs]}")
@@ -109,7 +111,6 @@ def main():
         scores_h5 = os.path.join(OUTDIR, f'auxiliary/interpret_subsample/task_{i}_chrombpnet_nobias.profile_scores.h5')
         if not os.path.exists(scores_h5):
             print(f"\n=== Task {i}: contribution scores ===")
-            tf.keras.utils.get_custom_objects()['SliceTask'] = SliceTask
             interpret.main(types.SimpleNamespace(
                 genome=GENOME,
                 regions=SUBSAMPLE_PEAKS,
@@ -149,7 +150,6 @@ def main():
         print(f"\n=== Task {i}: marginal footprinting ===")
 
         # 3c. Marginal footprinting
-        tf.keras.utils.get_custom_objects()['SliceTask'] = SliceTask
         marginal_footprinting.main(types.SimpleNamespace(
             genome=GENOME,
             regions=NONPEAKS,
