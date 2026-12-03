@@ -61,35 +61,45 @@ def parse_args():
     p = add_model_args(argparse.ArgumentParser())
     p.add_argument('--embed-dim', type=int, default=8, help='condition embedding size (FiLM modes)')
     args = p.parse_args()
-    if args.warm_start and args.conditioning == 'heads':
-        raise ValueError("--warm-start needs a FiLM conditioning mode (film_all or film_output)")
+    if args.warm_start and args.temporal_lam > 0.0:
+        raise ValueError("--warm-start continues from the λ=0 heads model; it cannot be combined with --lambda")
     return args
 
 
-def warm_start_from_heads(model, heads_h5, X):
-    """Copy the trunk of a trained per-task-heads model and average its heads into the shared head.
-    FiLM layers stay at identity, so every condition starts out predicting the mean of the old heads."""
+def warm_start_from_heads(model, heads_h5, X, conditioning):
+    """Initialise from a trained per-task-heads model.
+    FiLM modes: copy the trunk and average the heads into the shared head; FiLM layers stay at identity,
+                so every condition starts out predicting the mean of the old heads.
+    heads:      copy every weight (continued-training control for the FiLM warm start)."""
     src = load_multitask_model(heads_h5).get_layer('model_wo_bias')
     dst = model.get_layer('model_wo_bias')
-    n_dil = int(MODEL_PARAMS['n_dil_layers'])
-    trunk = ['wo_bias_bpnet_1st_conv'] + [f'wo_bias_bpnet_{i}conv' for i in range(1, n_dil + 1)]
-    heads = ['wo_bias_bpnet_prof_out_precrop', 'wo_bias_bpnet_logcount_predictions']
-    for name in trunk:
-        dst.get_layer(name).set_weights(src.get_layer(name).get_weights())
-    for name in heads:
-        kernel, bias = src.get_layer(name).get_weights()
-        dst.get_layer(name).set_weights([kernel.mean(axis=-1, keepdims=True), bias.mean(axis=-1, keepdims=True)])
+    if conditioning == 'heads':
+        dst.set_weights(src.get_weights())
+        what = "all weights copied"
+    else:
+        n_dil = int(MODEL_PARAMS['n_dil_layers'])
+        trunk = ['wo_bias_bpnet_1st_conv'] + [f'wo_bias_bpnet_{i}conv' for i in range(1, n_dil + 1)]
+        heads = ['wo_bias_bpnet_prof_out_precrop', 'wo_bias_bpnet_logcount_predictions']
+        for name in trunk:
+            dst.get_layer(name).set_weights(src.get_layer(name).get_weights())
+        for name in heads:
+            kernel, bias = src.get_layer(name).get_weights()
+            dst.get_layer(name).set_weights([kernel.mean(axis=-1, keepdims=True), bias.mean(axis=-1, keepdims=True)])
+        what = "every condition = mean of heads"
 
+    # Expected outputs: identical to the source (heads), or the mean of its heads for every condition (FiLM).
     src_prof, src_counts = src.predict(X)
     dst_prof, dst_counts = dst.predict(X)
+    if conditioning != 'heads':
+        src_prof = src_prof.mean(axis=-1, keepdims=True)
+        src_counts = src_counts.mean(axis=-1, keepdims=True)
     # Tolerance 1e-3 relative: on Ampere/Ada GPUs TF runs matmuls in TF32 by default (~1e-4 relative error
     # measured on the counts head); on CPU the copy is exact to ~1e-6. A wrong copy gives errors of order 1.
-    for name, d, s_ in [('profile', dst_prof, src_prof.mean(axis=-1, keepdims=True)),
-                        ('counts', dst_counts, src_counts.mean(axis=-1, keepdims=True))]:
+    for name, d, s_ in [('profile', dst_prof, src_prof), ('counts', dst_counts, src_counts)]:
         err = np.abs(d - s_).max() / np.abs(s_).max()
         if err > 1e-3:
-            raise RuntimeError(f"Warm start check failed: {name} differs from mean of heads by {err:.2e} (relative)")
-    print(f"Warm start from {heads_h5}: every condition = mean of heads (checked on {len(X)} sequences)")
+            raise RuntimeError(f"Warm start check failed: {name} differs from expected by {err:.2e} (relative)")
+    print(f"Warm start from {heads_h5}: {what} (checked on {len(X)} sequences)")
 
 
 def save_condition_embeddings(model, samples, tsv_file):
@@ -175,7 +185,7 @@ def main():
     valid_gen = make_generator(valid_peaks, valid_nonpeaks, 'valid', BW_FILES)
 
     if args.warm_start:
-        warm_start_from_heads(model, HEADS_H5, valid_gen[0][0])
+        warm_start_from_heads(model, HEADS_H5, valid_gen[0][0], args.conditioning)
 
     # Callbacks
     checkpointer = tfcallbacks.ModelCheckpoint(

@@ -39,7 +39,7 @@ def add_model_args(parser):
     parser.add_argument('--conditioning', choices=CONDITIONING_MODES, default='heads')
     parser.add_argument('--lambda', dest='temporal_lam', type=float, default=0.0)
     parser.add_argument('--warm-start', action='store_true',
-                        help='FiLM modes: initialise from the trained λ=0 heads model of the same samples')
+                        help='initialise from the trained λ=0 heads model of the same samples (FiLM: trunk + mean head; heads: all weights, as a control)')
     return parser
 
 
