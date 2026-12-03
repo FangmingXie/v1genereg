@@ -197,7 +197,9 @@ def main():
         callbacks=[checkpointer, earlystopper, csvlogger],
     )
 
-    model.save(output_prefix + '.h5')
+    # EarlyStopping restores the best weights only when it stops early. If all epochs run, the model ends on
+    # the last epoch, so reload the best checkpoint (written by ModelCheckpoint) instead of saving over it.
+    model.load_weights(output_prefix + '.h5')
     save_model_without_bias(model, output_prefix)
     if args.conditioning != 'heads':
         save_condition_embeddings(model, args.samples, EMBEDDINGS_TSV)
