@@ -61,13 +61,35 @@ def parse_args():
     p = add_model_args(argparse.ArgumentParser())
     p.add_argument('--embed-dim', type=int, default=8, help='condition embedding size (FiLM modes)')
     p.add_argument('--epochs', type=int, default=None,
-                   help=f'max epochs (default {TRAIN_PARAMS.epochs}; {WARM_START_EPOCHS} with --warm-start)')
+                   help=f'max epochs (default {TRAIN_PARAMS.epochs}; {WARM_START_EPOCHS} with --warm-start); '
+                        'with --resume: number of additional epochs (required)')
     p.add_argument('--early-stop', type=int, default=None,
                    help=f'early-stopping patience (default {TRAIN_PARAMS.early_stop}; {WARM_START_EARLY_STOP} with --warm-start)')
+    p.add_argument('--resume', action='store_true',
+                   help="continue this run from its best checkpoint (weights only; Adam state restarts)")
     args = p.parse_args()
     if args.warm_start and args.temporal_lam > 0.0:
         raise ValueError("--warm-start continues from the λ=0 heads model; it cannot be combined with --lambda")
+    if args.resume and args.epochs is None:
+        raise ValueError("--resume needs --epochs (number of additional epochs)")
     return args
+
+
+def resume_state(log_file, params_json, model_params, samples):
+    """Epochs already run and best val_loss so far, from the run's CSV log; checks the saved params match."""
+    for f in [log_file, params_json]:
+        if not os.path.exists(f):
+            raise FileNotFoundError(f"--resume: missing {f}")
+    saved = json.load(open(params_json))
+    for k in ['conditioning', 'embed_dim', 'filters', 'n_dil_layers', 'inputlen', 'outputlen', 'temporal_reg_lambda']:
+        if saved[k] != model_params[k]:
+            raise ValueError(f"--resume: {k}={model_params[k]!r} but the run was trained with {saved[k]!r}")
+    if saved['samples'] != samples:
+        raise ValueError(f"--resume: samples {samples} but the run was trained with {saved['samples']}")
+    log = pd.read_csv(log_file)
+    if log.empty:
+        raise ValueError(f"--resume: {log_file} has no epochs")
+    return saved, len(log), float(log['val_loss'].min())
 
 
 def warm_start_from_heads(model, heads_h5, X, conditioning):
@@ -157,16 +179,26 @@ def main():
     MODEL_PARAMS['embed_dim']           = args.embed_dim
 
     HEADS_H5 = os.path.join(MODELS_DIR, make_model_tag(args.samples, 'heads', 0.0), 'models/multitask_chrombpnet.h5')
-    EPOCHS     = args.epochs     if args.epochs     is not None else (WARM_START_EPOCHS     if args.warm_start else TRAIN_PARAMS.epochs)
     EARLY_STOP = args.early_stop if args.early_stop is not None else (WARM_START_EARLY_STOP if args.warm_start else TRAIN_PARAMS.early_stop)
 
     os.makedirs(os.path.join(OUTDIR, 'models'), exist_ok=True)
     output_prefix = os.path.join(OUTDIR, 'models', 'multitask_chrombpnet')
 
+    if args.resume:
+        saved, INITIAL_EPOCH, BEST_VAL = resume_state(output_prefix + '.log', PARAMS_JSON, MODEL_PARAMS, args.samples)
+        EPOCHS = INITIAL_EPOCH + args.epochs
+        run_record = {**saved, 'epochs': EPOCHS, 'early_stop': EARLY_STOP,
+                      'resumes': saved.get('resumes', []) + [{'from_epoch': INITIAL_EPOCH, 'to_epoch': EPOCHS,
+                                                             'early_stop': EARLY_STOP, 'best_val_loss': BEST_VAL}]}
+        print(f"Resuming {MODEL_TAG} after epoch {INITIAL_EPOCH} (best val_loss {BEST_VAL:.2f}), up to epoch {EPOCHS}")
+    else:
+        INITIAL_EPOCH, BEST_VAL = 0, None
+        EPOCHS = args.epochs if args.epochs is not None else (WARM_START_EPOCHS if args.warm_start else TRAIN_PARAMS.epochs)
+        run_record = {**MODEL_PARAMS, 'samples': args.samples, 'seed': TRAIN_PARAMS.seed,
+                      'epochs': EPOCHS, 'early_stop': EARLY_STOP,
+                      'warm_start_from': HEADS_H5 if args.warm_start else None}
     with open(PARAMS_JSON, 'w') as f:
-        json.dump({**MODEL_PARAMS, 'samples': args.samples, 'seed': TRAIN_PARAMS.seed,
-                   'epochs': EPOCHS, 'early_stop': EARLY_STOP,
-                   'warm_start_from': HEADS_H5 if args.warm_start else None}, f, indent=2)
+        json.dump(run_record, f, indent=2)
 
     splits = json.load(open(SPLITS))
 
@@ -188,25 +220,30 @@ def main():
     train_gen = make_generator(train_peaks, train_nonpeaks, 'train', BW_FILES)
     valid_gen = make_generator(valid_peaks, valid_nonpeaks, 'valid', BW_FILES)
 
-    if args.warm_start:
+    if args.warm_start and not args.resume:
         warm_start_from_heads(model, HEADS_H5, valid_gen[0][0], args.conditioning)
+    if args.resume:
+        model.load_weights(output_prefix + '.h5')
 
     # Callbacks
     checkpointer = tfcallbacks.ModelCheckpoint(
         filepath=output_prefix + '.h5', monitor='val_loss', mode='min',
-        verbose=1, save_best_only=True
+        verbose=1, save_best_only=True,
+        initial_value_threshold=BEST_VAL,  # resume: only overwrite the checkpoint with a better epoch
     )
     earlystopper = tfcallbacks.EarlyStopping(
         monitor='val_loss', mode='min', patience=EARLY_STOP,
-        verbose=1, restore_best_weights=True
+        verbose=1, restore_best_weights=True,
+        baseline=BEST_VAL,  # resume: patience counts epochs without beating the best so far
     )
-    csvlogger = tfcallbacks.CSVLogger(output_prefix + '.log', append=False)
+    csvlogger = tfcallbacks.CSVLogger(output_prefix + '.log', append=args.resume)
 
     # Train
     model.fit(
         train_gen,
         validation_data=valid_gen,
         epochs=EPOCHS,
+        initial_epoch=INITIAL_EPOCH,
         verbose=1,
         callbacks=[checkpointer, earlystopper, csvlogger],
     )
