@@ -9,7 +9,9 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from scipy.stats import pearsonr, spearmanr
 
-from multitask_common import tag_from_args, add_model_args, load_multitask_model
+from multitask_common import splits_file, tag_from_args, add_model_args, load_multitask_model, register_custom_objects
+from tensorflow.keras.models import Model, load_model
+from tensorflow.keras.layers import Input
 from chrombpnet.training.data_generators.batchgen_generator import ChromBPNetBatchGenerator
 
 # ---------------------------------------------------------------------------
@@ -19,7 +21,6 @@ PROJECT_ROOT = "/data/qlyu/project/v1genereg"
 
 PEAKS    = os.path.join(PROJECT_ROOT, "data/v1l23/peaks/peaks_no_blacklist_10col.bed")
 NONPEAKS = os.path.join(PROJECT_ROOT, "data/v1l23/peaks/output_negatives.bed")
-SPLITS   = os.path.join(PROJECT_ROOT, "data/v1l23/splits/fold_0.json")
 GENOME   = os.path.join(PROJECT_ROOT, "data/v1l23/ref/mm10.fa")
 MODELS_DIR = os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models")
 
@@ -42,7 +43,31 @@ NARROWPEAK_SCHEMA = ["chr", "start", "end", "1", "2", "3", "4", "5", "6", "summi
 # ---------------------------------------------------------------------------
 
 def parse_args():
-    return add_model_args(argparse.ArgumentParser()).parse_args()
+    p = add_model_args(argparse.ArgumentParser())
+    p.add_argument('--single-task', action='store_true',
+                   help='score the independently trained single-task models <MODELS_DIR>/<sample>/models/chrombpnet.h5 '
+                        'instead of a multitask model (plan 11 A2); results go to <MODELS_DIR>/singletask_<samples>/')
+    args = p.parse_args()
+    if args.single_task and (args.conditioning != 'heads' or args.temporal_lam > 0 or args.warm_start):
+        raise ValueError("--single-task takes only --samples")
+    return args
+
+
+def load_single_task_set(samples):
+    """One model over the per-sample single-task ChromBPNets (with their bias), outputs ordered as a multitask
+    model: [profile_0..profile_{T-1}, counts_0..counts_{T-1}]."""
+    register_custom_objects()
+    models = []
+    for s in samples:
+        h5 = os.path.join(MODELS_DIR, s, "models/chrombpnet.h5")
+        if not os.path.exists(h5):
+            raise FileNotFoundError(h5)
+        m = load_model(h5, compile=False)
+        m._name = f"single_task_{s}"
+        models.append(m)
+    inp = Input(shape=models[0].inputs[0].shape[1:], name='sequence')
+    outs = [m(inp) for m in models]
+    return Model(inp, [o[0] for o in outs] + [o[1] for o in outs])
 
 
 def load_regions(bed_file, mode, splits):
@@ -209,7 +234,8 @@ def print_report(samples, metrics_dict):
 
 def main():
     args = parse_args()
-    MODEL_TAG = tag_from_args(args)
+    SPLITS = splits_file(args.fold)
+    MODEL_TAG = ("singletask_" + "_".join(args.samples)) if args.single_task else tag_from_args(args)
     BW_FILES  = [os.path.join(MODELS_DIR, s, "auxiliary/data_unstranded.bw") for s in args.samples]
     OUTDIR    = os.path.join(MODELS_DIR, MODEL_TAG)
     MODEL_H5  = os.path.join(OUTDIR, "models/multitask_chrombpnet.h5")
@@ -224,7 +250,11 @@ def main():
         raise ValueError(f"cross evaluation needs at least 2 samples, got {args.samples}")
     os.makedirs(EVAL_DIR, exist_ok=True)
 
-    model = load_multitask_model(MODEL_H5)
+    if args.single_task:
+        model = load_single_task_set(args.samples)
+        MODEL_H5 = [os.path.join(MODELS_DIR, s, "models/chrombpnet.h5") for s in args.samples]
+    else:
+        model = load_multitask_model(MODEL_H5)
     print(f"Loaded model from {MODEL_H5}")
 
     splits = json.load(open(SPLITS))

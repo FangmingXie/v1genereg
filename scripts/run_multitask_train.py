@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import tensorflow.keras.callbacks as tfcallbacks
 
-from multitask_common import tag_from_args, make_model_tag, add_model_args, load_multitask_model, MODELS_DIR
+from multitask_common import splits_file, tag_from_args, make_model_tag, add_model_args, load_multitask_model, MODELS_DIR
 from chrombpnet.training.models.chrombpnet_with_bias_model import (
     getModelGivenModelOptionsAndWeightInits, save_model_without_bias
 )
@@ -21,7 +21,6 @@ GENOME     = os.path.join(PROJECT_ROOT, "data/v1l23/ref/mm10.fa")
 CHROMSIZES = os.path.join(PROJECT_ROOT, "data/v1l23/ref/mm10.chrom.sizes")
 PEAKS      = os.path.join(PROJECT_ROOT, "data/v1l23/peaks/peaks_no_blacklist_10col.bed")
 NONPEAKS   = os.path.join(PROJECT_ROOT, "data/v1l23/peaks/output_negatives.bed")
-SPLITS     = os.path.join(PROJECT_ROOT, "data/v1l23/splits/fold_0.json")
 BIAS       = os.path.join(PROJECT_ROOT, "data/v1l23/bias_models/bias_model_l23/models/l23_bias.h5")
 
 # ---------------------------------------------------------------------------
@@ -37,7 +36,7 @@ MODEL_PARAMS = {
 }
 
 TRAIN_PARAMS = types.SimpleNamespace(
-    seed=1234,
+    seed=None,          # set from --seed (multitask_common.DEFAULT_SEED by default)
     learning_rate=0.001,
     epochs=50,
     early_stop=5,
@@ -164,6 +163,7 @@ def make_generator(peak_regions, nonpeak_regions, mode, bw_files):
 
 def main():
     args = parse_args()
+    SPLITS = splits_file(args.fold)
     MODEL_TAG = tag_from_args(args)
     BW_FILES  = [os.path.join(MODELS_DIR, s, "auxiliary/data_unstranded.bw") for s in args.samples]
     OUTDIR    = os.path.join(MODELS_DIR, MODEL_TAG)
@@ -178,7 +178,9 @@ def main():
     MODEL_PARAMS['conditioning']        = args.conditioning
     MODEL_PARAMS['embed_dim']           = args.embed_dim
 
-    HEADS_H5 = os.path.join(MODELS_DIR, make_model_tag(args.samples, 'heads', 0.0), 'models/multitask_chrombpnet.h5')
+    TRAIN_PARAMS.seed = args.seed
+    HEADS_H5 = os.path.join(MODELS_DIR, make_model_tag(args.samples, 'heads', 0.0, seed=args.seed, fold=args.fold),
+                            'models/multitask_chrombpnet.h5')
     EARLY_STOP = args.early_stop if args.early_stop is not None else (WARM_START_EARLY_STOP if args.warm_start else TRAIN_PARAMS.early_stop)
 
     os.makedirs(os.path.join(OUTDIR, 'models'), exist_ok=True)

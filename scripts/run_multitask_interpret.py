@@ -1,7 +1,7 @@
 import argparse
 import os, json, types, subprocess
 
-from multitask_common import tag_from_args, add_model_args, register_custom_objects
+from multitask_common import splits_file, tag_from_args, add_model_args, register_custom_objects
 import inspect
 import numpy as np
 import pandas as pd
@@ -19,7 +19,6 @@ PROJECT_ROOT    = "/data/qlyu/project/v1genereg"
 GENOME          = os.path.join(PROJECT_ROOT, "data/v1l23/ref/mm10.fa")
 PEAKS           = os.path.join(PROJECT_ROOT, "data/v1l23/peaks/peaks_no_blacklist_10col.bed")
 NONPEAKS        = os.path.join(PROJECT_ROOT, "data/v1l23/peaks/output_negatives.bed")
-SPLITS          = os.path.join(PROJECT_ROOT, "data/v1l23/splits/fold_0.json")
 MEME_FILE = chrombpnet.data.get_default_data_path(DefaultDataFile.motifs_meme)
 SUBSAMPLE_N     = 30000
 BATCH_SIZE      = 64
@@ -47,6 +46,7 @@ class SliceTask(tf.keras.layers.Layer):
 
 def main():
     args = parse_args()
+    SPLITS = splits_file(args.fold)
     MODEL_TAG       = tag_from_args(args)
     OUTDIR          = os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models", MODEL_TAG)
     MODEL_NOBIAS_H5 = os.path.join(OUTDIR, "models/multitask_chrombpnet_nobias.h5")

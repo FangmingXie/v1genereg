@@ -4,7 +4,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from multitask_common import tag_from_args, add_model_args, load_multitask_model
+from multitask_common import splits_file, tag_from_args, add_model_args, load_multitask_model
 from chrombpnet.training.data_generators.batchgen_generator import ChromBPNetBatchGenerator
 import chrombpnet.training.metrics as metrics
 
@@ -15,7 +15,6 @@ PROJECT_ROOT = "/data/qlyu/project/v1genereg"
 
 PEAKS    = os.path.join(PROJECT_ROOT, "data/v1l23/peaks/peaks_no_blacklist_10col.bed")
 NONPEAKS = os.path.join(PROJECT_ROOT, "data/v1l23/peaks/output_negatives.bed")
-SPLITS   = os.path.join(PROJECT_ROOT, "data/v1l23/splits/fold_0.json")
 GENOME   = os.path.join(PROJECT_ROOT, "data/v1l23/ref/mm10.fa")
 
 # ---------------------------------------------------------------------------
@@ -114,6 +113,7 @@ def evaluate_model(model, test_peaks, test_nonpeaks, eval_dir, bw_files, num_tas
 
 def main():
     args = parse_args()
+    SPLITS = splits_file(args.fold)
     MODEL_TAG = tag_from_args(args)
     BW_FILES  = [
         os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models", s, "auxiliary/data_unstranded.bw")

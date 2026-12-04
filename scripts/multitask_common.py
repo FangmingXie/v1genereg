@@ -32,32 +32,51 @@ from chrombpnet.training.models.chrombpnet_with_bias_model import CONDITIONING_M
 
 PROJECT_ROOT = "/data/qlyu/project/v1genereg"
 MODELS_DIR   = os.path.join(PROJECT_ROOT, "data/v1l23/chrombpnet_models")
+SPLITS_DIR   = os.path.join(PROJECT_ROOT, "data/v1l23/splits")
 
+
+def splits_file(fold):
+    path = os.path.join(SPLITS_DIR, f"fold_{fold}.json")
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"No chromosome split for fold {fold}: {path}")
+    return path
+
+DEFAULT_SEED = 1234  # seed of the plan 05/07/10 models; other seeds add _seed{N} to the tag
+DEFAULT_FOLD = 0     # chromosome split of the plan 05/07/10 models; other folds add _fold{N} to the tag
 TAG_PREFIX = {'heads': 'multitask', 'film_all': 'multitask_filmall', 'film_output': 'multitask_filmout'}
 assert set(TAG_PREFIX) == set(CONDITIONING_MODES)
 
 
-def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=False):
+def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=False, seed=DEFAULT_SEED,
+                   fold=DEFAULT_FOLD):
     tag = TAG_PREFIX[conditioning] + "_" + "_".join(samples)
     if temporal_lam > 0.0:
         tag += f"_lam{temporal_lam:.2e}"
     if warm_start:
         tag += "_warm"
+    if seed != DEFAULT_SEED:
+        tag += f"_seed{seed}"
+    if fold != DEFAULT_FOLD:
+        tag += f"_fold{fold}"
     return tag
 
 
 def tag_from_args(args):
-    return make_model_tag(args.samples, args.conditioning, args.temporal_lam, args.warm_start)
+    return make_model_tag(args.samples, args.conditioning, args.temporal_lam, args.warm_start, args.seed, args.fold)
 
 
 def add_model_args(parser):
-    """--samples, --conditioning, --lambda, --warm-start: everything make_model_tag() needs."""
+    """--samples, --conditioning, --lambda, --warm-start, --seed, --fold: everything make_model_tag() needs."""
     parser.add_argument('--samples', nargs='+', required=True,
                         help='sample names in chronological order (one task each)')
     parser.add_argument('--conditioning', choices=CONDITIONING_MODES, default='heads')
     parser.add_argument('--lambda', dest='temporal_lam', type=float, default=0.0)
     parser.add_argument('--warm-start', action='store_true',
-                        help='initialise from the trained λ=0 heads model of the same samples (FiLM: trunk + mean head; heads: all weights, as a control)')
+                        help='initialise from the trained λ=0 heads model of the same samples and seed (FiLM: trunk + mean head; heads: all weights, as a control)')
+    parser.add_argument('--seed', type=int, default=DEFAULT_SEED,
+                        help=f'training seed (weight init, data order); default {DEFAULT_SEED}')
+    parser.add_argument('--fold', type=int, default=DEFAULT_FOLD,
+                        help=f'chromosome split data/v1l23/splits/fold_<N>.json; default {DEFAULT_FOLD}')
     return parser
 
 

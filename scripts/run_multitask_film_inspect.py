@@ -15,7 +15,7 @@ import pandas as pd
 from scipy.stats import pearsonr
 import tensorflow as tf
 
-from multitask_common import (tag_from_args, add_model_args, register_custom_objects,
+from multitask_common import (splits_file, tag_from_args, add_model_args, register_custom_objects,
                               load_multitask_model, PROJECT_ROOT, MODELS_DIR)
 from tensorflow.keras.models import load_model
 from chrombpnet.training.models.chrombpnet_with_bias_model import build_single_task_nobias
@@ -25,7 +25,6 @@ from chrombpnet.training.data_generators.batchgen_generator import ChromBPNetBat
 # Paths
 # ---------------------------------------------------------------------------
 PEAKS  = os.path.join(PROJECT_ROOT, "data/v1l23/peaks/peaks_no_blacklist_10col.bed")
-SPLITS = os.path.join(PROJECT_ROOT, "data/v1l23/splits/fold_0.json")
 GENOME = os.path.join(PROJECT_ROOT, "data/v1l23/ref/mm10.fa")
 
 # ---------------------------------------------------------------------------
@@ -85,8 +84,8 @@ def film_modulation(inner, emb, samples):
 # 3. Interpolation
 # ---------------------------------------------------------------------------
 
-def test_peak_generator(bw_files):
-    splits = json.load(open(SPLITS))
+def test_peak_generator(bw_files, splits_json):
+    splits = json.load(open(splits_json))
     peaks = pd.read_csv(PEAKS, header=None, sep='\t', names=NARROWPEAK_SCHEMA)
     peaks = peaks[peaks['chr'].isin(splits['test'])]
     return ChromBPNetBatchGenerator(
@@ -120,7 +119,7 @@ def observed_counts(gen, n):
     return [np.concatenate(o) for o in obs]
 
 
-def interpolation(model_params, nobias_h5, emb, samples, held_out):
+def interpolation(model_params, nobias_h5, emb, samples, held_out, splits_json):
     ages = np.array([age(s) for s in samples])
     if np.any(np.diff(ages) <= 0):
         raise ValueError(f"--samples must be in increasing age order, got {samples}")
@@ -143,7 +142,8 @@ def interpolation(model_params, nobias_h5, emb, samples, held_out):
         conditions[f'interp_{s}'] = (1 - alpha) * emb[l] + alpha * emb[r]
 
     obs_samples = samples + [t[0] for t in targets]
-    gen = test_peak_generator([os.path.join(MODELS_DIR, s, "auxiliary/data_unstranded.bw") for s in obs_samples])
+    gen = test_peak_generator([os.path.join(MODELS_DIR, s, "auxiliary/data_unstranded.bw") for s in obs_samples],
+                              splits_json)
     obs = dict(zip(obs_samples, observed_counts(gen, len(obs_samples))))
     pred = predict_counts(nobias, bias, emb_layer, emb, conditions, gen)
 
@@ -175,6 +175,7 @@ def interpolation(model_params, nobias_h5, emb, samples, held_out):
 
 def main():
     args = parse_args()
+    SPLITS = splits_file(args.fold)
     MODEL_TAG   = tag_from_args(args)
     OUTDIR      = os.path.join(MODELS_DIR, MODEL_TAG)
     MODEL_H5    = os.path.join(OUTDIR, "models/multitask_chrombpnet.h5")
@@ -205,7 +206,7 @@ def main():
     print("FiLM modulation (mean over channels):\n", film.round(4).to_string(index=False), "\n")
 
     if args.held_out:
-        interp = interpolation(model_params, NOBIAS_H5, emb, args.samples, args.held_out)
+        interp = interpolation(model_params, NOBIAS_H5, emb, args.samples, args.held_out, SPLITS)
         interp.to_csv(INTERP_TSV, sep='\t', index=False)
         print("Interpolation on test peaks:\n", interp.round(4).to_string(index=False))
 
