@@ -60,6 +60,10 @@ NARROWPEAK_SCHEMA = ["chr", "start", "end", "1", "2", "3", "4", "5", "6", "summi
 def parse_args():
     p = add_model_args(argparse.ArgumentParser())
     p.add_argument('--embed-dim', type=int, default=8, help='condition embedding size (FiLM modes)')
+    p.add_argument('--epochs', type=int, default=None,
+                   help=f'max epochs (default {TRAIN_PARAMS.epochs}; {WARM_START_EPOCHS} with --warm-start)')
+    p.add_argument('--early-stop', type=int, default=None,
+                   help=f'early-stopping patience (default {TRAIN_PARAMS.early_stop}; {WARM_START_EARLY_STOP} with --warm-start)')
     args = p.parse_args()
     if args.warm_start and args.temporal_lam > 0.0:
         raise ValueError("--warm-start continues from the λ=0 heads model; it cannot be combined with --lambda")
@@ -153,8 +157,8 @@ def main():
     MODEL_PARAMS['embed_dim']           = args.embed_dim
 
     HEADS_H5 = os.path.join(MODELS_DIR, make_model_tag(args.samples, 'heads', 0.0), 'models/multitask_chrombpnet.h5')
-    EPOCHS     = WARM_START_EPOCHS     if args.warm_start else TRAIN_PARAMS.epochs
-    EARLY_STOP = WARM_START_EARLY_STOP if args.warm_start else TRAIN_PARAMS.early_stop
+    EPOCHS     = args.epochs     if args.epochs     is not None else (WARM_START_EPOCHS     if args.warm_start else TRAIN_PARAMS.epochs)
+    EARLY_STOP = args.early_stop if args.early_stop is not None else (WARM_START_EARLY_STOP if args.warm_start else TRAIN_PARAMS.early_stop)
 
     os.makedirs(os.path.join(OUTDIR, 'models'), exist_ok=True)
     output_prefix = os.path.join(OUTDIR, 'models', 'multitask_chrombpnet')

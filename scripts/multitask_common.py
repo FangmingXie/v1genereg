@@ -6,6 +6,24 @@ CHROMBPNET_MT = '/data/qlyu/code/chrombpnet_multitask'
 sys.path.insert(0, CHROMBPNET_MT)
 
 import tensorflow as tf
+
+
+def _limit_gpu_memory():
+    """Hard per-process GPU memory cap from $TF_GPU_MEMORY_LIMIT_MB (unset = no cap), so jobs can share a card.
+    Runs at import, before anything touches the GPU."""
+    limit = os.environ.get('TF_GPU_MEMORY_LIMIT_MB')
+    if not limit:
+        return
+    gpus = tf.config.list_physical_devices('GPU')
+    if len(gpus) != 1:
+        raise RuntimeError(f"TF_GPU_MEMORY_LIMIT_MB={limit} expects exactly one visible GPU, found {len(gpus)}")
+    tf.config.set_logical_device_configuration(
+        gpus[0], [tf.config.LogicalDeviceConfiguration(memory_limit=int(limit))])
+    print(f"GPU memory capped at {int(limit)} MB")
+
+
+_limit_gpu_memory()
+
 from tensorflow.keras.models import load_model
 from tensorflow.keras.utils import get_custom_objects
 from chrombpnet.training.utils.losses import multinomial_nll
