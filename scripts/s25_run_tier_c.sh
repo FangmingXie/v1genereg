@@ -19,7 +19,9 @@ EVAL_MEM_LIMIT_MB=16384
 source /home/qlyu/miniforge3/etc/profile.d/conda.sh
 conda activate chrombpnet_mt
 export CUDA_VISIBLE_DEVICES=${GPU:-2}
-export TF_FORCE_GPU_ALLOW_GROWTH=true
+# Reserve the whole memory cap when the model is built (before data loading) instead of growing on demand:
+# on this shared machine other jobs otherwise take the memory while data loads, and training then fails.
+export TF_FORCE_GPU_ALLOW_GROWTH=false
 
 [[ -v "ARM_ARGS[$ARM]" ]] || { echo "ERROR: unknown ARM '$ARM'; known: ${!ARM_ARGS[*]}"; exit 1; }
 read -r -a EXTRA <<< "${ARM_ARGS[$ARM]}"
