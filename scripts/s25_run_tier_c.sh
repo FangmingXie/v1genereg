@@ -7,12 +7,15 @@ set -euo pipefail
 #   ARM=cw15 / cw30          counts loss weight 15 / 30 (default 7.1)
 #   ARM=dl1 / dl3 / dl10     difference loss, weight mu = 1 / 3 / 10 (adjacent pairs, peaks only)
 #   ARM=dl30 / dl100         larger mu: at mu = 10 the delta term is still only ~0.5% of the loss
+#   ARM=dl100s2              mu = 100 replicate, seed 2 (warm-started from the seed-2 heads model; pairs with A4 seed 2)
+#   ARM=dl300 / dl1000       mu = 100 still rising: find where per-timepoint r starts to pay
 # Run from project root. ARM (required), GPU (default 2). Log: logs/s25_<tag>.log.
 ARM=${ARM:?set ARM, e.g. ARM=cw15}
 SAMPLES=("P8" "P14" "P21")
 declare -A ARM_ARGS=([cw15]="--counts-weight 15" [cw30]="--counts-weight 30"
                      [dl1]="--delta-loss 1" [dl3]="--delta-loss 3" [dl10]="--delta-loss 10"
-                     [dl30]="--delta-loss 30" [dl100]="--delta-loss 100")
+                     [dl30]="--delta-loss 30" [dl100]="--delta-loss 100" [dl100s2]="--delta-loss 100 --seed 2"
+                     [dl300]="--delta-loss 300" [dl1000]="--delta-loss 1000")
 TRAIN_MEM_LIMIT_MB=26624
 EVAL_MEM_LIMIT_MB=16384
 
