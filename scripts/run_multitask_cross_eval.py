@@ -285,7 +285,8 @@ def main():
         dtrue[(i, j)] = dt - np.median(dt[peak_idx])
         dpred[(i, j)] = dp - np.median(dp[peak_idx])
 
-    # Differential subsets are ranked on |delta true| of the first (widest) task pair.
+    # Differential subsets are ranked on |delta true| of the first task pair (task 0 minus task 1: P8 - P14 for
+    # P8 P14 P21), so they favour early changes.
     rank_pair = task_pairs[0]
     abs_delta = np.abs(dtrue[rank_pair])
     region_sets = {"eval_set": np.arange(n_total), "peaks": peak_idx}
