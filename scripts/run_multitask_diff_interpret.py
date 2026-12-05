@@ -43,6 +43,7 @@ NORM_WINDOW    = 500                     # central window for the per-region nor
 MODISCO_ARGS   = ['-n', '50000', '-w', '500']
 BLOCK          = 2000                    # regions per block when building Δ tracks
 N_PARALLEL     = 6                       # concurrent MoDISco processes
+THREADS_EACH   = max(1, os.cpu_count() // N_PARALLEL)   # numba otherwise starts one thread per core in every process
 
 
 def parse_args():
@@ -128,7 +129,9 @@ def run_modisco_jobs(jobs):
                 cmd.append(f"modisco motifs -i {scores} {' '.join(MODISCO_ARGS)} -o {res}.tmp && mv {res}.tmp {res}")
             cmd.append(f"modisco report -i {res} -o {rep}/ -m {MEME_FILE}")
             log = open(res + '.log', 'w')
-            running.append((subprocess.Popen(' && '.join(cmd), shell=True, stdout=log, stderr=subprocess.STDOUT), res))
+            env = {**os.environ, 'NUMBA_NUM_THREADS': str(THREADS_EACH), 'OMP_NUM_THREADS': str(THREADS_EACH)}
+            running.append((subprocess.Popen(' && '.join(cmd), shell=True, stdout=log, stderr=subprocess.STDOUT, env=env),
+                            res))
             print(f"  started {os.path.basename(res)}", flush=True)
         for proc, res in list(running):
             if proc.poll() is not None:
