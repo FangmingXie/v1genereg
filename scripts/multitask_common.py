@@ -48,12 +48,14 @@ assert set(TAG_PREFIX) == set(CONDITIONING_MODES)
 
 
 def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=False, seed=DEFAULT_SEED,
-                   fold=DEFAULT_FOLD):
+                   fold=DEFAULT_FOLD, lr_decay=False):
     tag = TAG_PREFIX[conditioning] + "_" + "_".join(samples)
     if temporal_lam > 0.0:
         tag += f"_lam{temporal_lam:.2e}"
     if warm_start:
         tag += "_warm"
+    if lr_decay:
+        tag += "_lrdecay"
     if seed != DEFAULT_SEED:
         tag += f"_seed{seed}"
     if fold != DEFAULT_FOLD:
@@ -62,11 +64,12 @@ def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=F
 
 
 def tag_from_args(args):
-    return make_model_tag(args.samples, args.conditioning, args.temporal_lam, args.warm_start, args.seed, args.fold)
+    return make_model_tag(args.samples, args.conditioning, args.temporal_lam, args.warm_start, args.seed, args.fold,
+                          args.lr_decay)
 
 
 def add_model_args(parser):
-    """--samples, --conditioning, --lambda, --warm-start, --seed, --fold: everything make_model_tag() needs."""
+    """--samples, --conditioning, --lambda, --warm-start, --seed, --fold, --lr-decay: everything make_model_tag() needs."""
     parser.add_argument('--samples', nargs='+', required=True,
                         help='sample names in chronological order (one task each)')
     parser.add_argument('--conditioning', choices=CONDITIONING_MODES, default='heads')
@@ -77,6 +80,9 @@ def add_model_args(parser):
                         help=f'training seed (weight init, data order); default {DEFAULT_SEED}')
     parser.add_argument('--fold', type=int, default=DEFAULT_FOLD,
                         help=f'chromosome split data/v1l23/splits/fold_<N>.json; default {DEFAULT_FOLD}')
+    parser.add_argument('--lr-decay', action='store_true',
+                        help='halve the learning rate when val loss stalls (plan 11 tier B); warm start still '
+                             'loads the heads model trained without it')
     return parser
 
 

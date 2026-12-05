@@ -43,6 +43,11 @@ TRAIN_PARAMS = types.SimpleNamespace(
     batch_size=64,
 )
 
+# --lr-decay: ReduceLROnPlateau on val loss
+LR_DECAY_FACTOR   = 0.5
+LR_DECAY_PATIENCE = 2
+LR_MIN            = 1e-5
+
 # Warm start (FiLM modes): fine-tune from the trained λ=0 heads model instead of training from scratch
 WARM_START_EPOCHS     = 5
 WARM_START_EARLY_STOP = 2
@@ -198,7 +203,9 @@ def main():
         EPOCHS = args.epochs if args.epochs is not None else (WARM_START_EPOCHS if args.warm_start else TRAIN_PARAMS.epochs)
         run_record = {**MODEL_PARAMS, 'samples': args.samples, 'seed': TRAIN_PARAMS.seed,
                       'epochs': EPOCHS, 'early_stop': EARLY_STOP,
-                      'warm_start_from': HEADS_H5 if args.warm_start else None}
+                      'warm_start_from': HEADS_H5 if args.warm_start else None,
+                      'lr_decay': ({'factor': LR_DECAY_FACTOR, 'patience': LR_DECAY_PATIENCE, 'min_lr': LR_MIN}
+                                   if args.lr_decay else None)}
     with open(PARAMS_JSON, 'w') as f:
         json.dump(run_record, f, indent=2)
 
@@ -239,6 +246,11 @@ def main():
         baseline=BEST_VAL,  # resume: patience counts epochs without beating the best so far
     )
     csvlogger = tfcallbacks.CSVLogger(output_prefix + '.log', append=args.resume)
+    callbacks = [checkpointer, earlystopper, csvlogger]
+    if args.lr_decay:
+        callbacks.append(tfcallbacks.ReduceLROnPlateau(
+            monitor='val_loss', mode='min', factor=LR_DECAY_FACTOR, patience=LR_DECAY_PATIENCE,
+            min_lr=LR_MIN, verbose=1))
 
     # Train
     model.fit(
@@ -247,7 +259,7 @@ def main():
         epochs=EPOCHS,
         initial_epoch=INITIAL_EPOCH,
         verbose=1,
-        callbacks=[checkpointer, earlystopper, csvlogger],
+        callbacks=callbacks,
     )
 
     # EarlyStopping restores the best weights only when it stops early. If all epochs run, the model ends on
