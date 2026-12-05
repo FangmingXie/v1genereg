@@ -6,7 +6,8 @@ Stages (each skips if its output exists, so the script can be rerun after a fail
      DeepSHAP explainer needs [B, 1], so a copy with the counts output reshaped is saved as task_{i}_nobias_counts.h5;
   2. TF-MoDISco + report on each task's counts scores;
   3. Δ tracks for each pair (i, j): raw (hyp_i - hyp_j) and normalised (hyp_i/n_i - hyp_j/n_j, n_t = L2 norm of
-     task t's projected scores over the central 500 bp of the region);
+     task t's projected scores (hyp x one-hot) over the central 500 bp of the region). Score files are blosc-compressed
+     (chrombpnet writes them with deepdish); importing hdf5plugin lets h5py read them, as the modisco CLI does;
   4. TF-MoDISco + report on every Δ track. Positive patterns = task i prefers, negative = task j prefers.
 MoDISco runs (stages 2 and 4) run N_PARALLEL at a time on CPU.
 """
@@ -16,6 +17,7 @@ import types
 import subprocess
 import time
 import h5py
+import hdf5plugin   # noqa: F401  registers the blosc filter the score files are written with
 import numpy as np
 import tensorflow as tf
 from tensorflow.keras.models import load_model, Model
@@ -69,7 +71,7 @@ def save_counts_model(task_h5, out_h5):
 
 
 def central_norm(projected):
-    """L2 norm over the central NORM_WINDOW bp of the per-position projected score; projected: [B, 4, L]."""
+    """L2 norm over the central NORM_WINDOW bp of the per-position projected score (hyp x one-hot); [B, 4, L]."""
     lo = (INPUTLEN - NORM_WINDOW) // 2
     per_pos = projected[:, :, lo:lo + NORM_WINDOW].astype(np.float32).sum(axis=1)
     n = np.sqrt((per_pos ** 2).sum(axis=1))
@@ -87,8 +89,9 @@ def build_delta(h5_i, h5_j, out_raw, out_norm):
         outs = {}
         for kind, path in [('raw', out_raw), ('norm', out_norm)]:
             f = h5py.File(path + '.tmp', 'w')
+            # same layout as the per-task score files (shap/seq, raw/seq), which the modisco CLI reads
             outs[kind] = (f, {k: f.create_dataset(f'{k}/seq', shape=shape, dtype=dt, chunks=(15, 4, INPUTLEN))
-                              for k, dt in [('shap', np.float16), ('projected_shap', np.float16), ('raw', np.int8)]})
+                              for k, dt in [('shap', np.float16), ('raw', np.int8)]})
         ratios = []
         for a in range(0, shape[0], BLOCK):
             b = min(a + BLOCK, shape[0])
@@ -97,14 +100,13 @@ def build_delta(h5_i, h5_j, out_raw, out_norm):
                 raise ValueError(f"raw/seq differs between {h5_i} and {h5_j} in regions {a}:{b}: not the same regions")
             hi = fi['shap/seq'][a:b].astype(np.float32)
             hj = fj['shap/seq'][a:b].astype(np.float32)
-            ni = central_norm(fi['projected_shap/seq'][a:b])
-            nj = central_norm(fj['projected_shap/seq'][a:b])
+            ni = central_norm(hi * onehot)
+            nj = central_norm(hj * onehot)
             ratios.append(ni / nj)
             deltas = {'raw': hi - hj, 'norm': hi / ni[:, None, None] - hj / nj[:, None, None]}
             for kind, d in deltas.items():
                 ds = outs[kind][1]
                 ds['shap'][a:b] = d.astype(np.float16)
-                ds['projected_shap'][a:b] = (d * onehot).astype(np.float16)
                 ds['raw'][a:b] = onehot
         for kind, path in [('raw', out_raw), ('norm', out_norm)]:
             outs[kind][0].close()
