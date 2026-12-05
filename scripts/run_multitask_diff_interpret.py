@@ -2,7 +2,8 @@
 
 Stages (each skips if its output exists, so the script can be rerun after a failure):
   1. counts DeepSHAP per task with the single-condition models (models/task_{i}_nobias.h5, written by
-     run_multitask_interpret.py) on the same 30K regions as the profile scores;
+     run_multitask_interpret.py) on the same 30K regions as the profile scores. Their counts output is [B]; the
+     DeepSHAP explainer needs [B, 1], so a copy with the counts output reshaped is saved as task_{i}_nobias_counts.h5;
   2. TF-MoDISco + report on each task's counts scores;
   3. Δ tracks for each pair (i, j): raw (hyp_i - hyp_j) and normalised (hyp_i/n_i - hyp_j/n_j, n_t = L2 norm of
      task t's projected scores over the central 500 bp of the region);
@@ -16,7 +17,10 @@ import subprocess
 import time
 import h5py
 import numpy as np
+import tensorflow as tf
+from tensorflow.keras.models import load_model, Model
 
+from run_multitask_interpret import SliceTask
 from multitask_common import tag_from_args, add_model_args, register_custom_objects, MODELS_DIR
 from chrombpnet.evaluation.interpret import interpret
 import chrombpnet.data
@@ -53,6 +57,15 @@ def parse_args():
             raise ValueError(f"--pairs {s}: task indices must be distinct and in 0..{n - 1}")
         args.pairs.append((i, j))
     return args
+
+
+def save_counts_model(task_h5, out_h5):
+    """Copy of a single-condition model with its [B] counts output reshaped to [B, 1] for DeepSHAP."""
+    m = load_model(task_h5, compile=False)
+    if len(m.output_shape[1]) != 1:
+        raise ValueError(f"{task_h5}: expected a [B] counts output, got {m.output_shape[1]}")
+    counts = tf.keras.layers.Reshape((1,), name='counts_2d')(m.outputs[1])
+    Model(inputs=m.inputs, outputs=[m.outputs[0], counts]).save(out_h5)
 
 
 def central_norm(projected):
@@ -136,7 +149,9 @@ def main():
     NUM_TASKS  = len(args.samples)
 
     TASK_MODEL  = lambda i: os.path.join(OUTDIR, f"models/task_{i}_nobias.h5")
-    COUNTS_H5   = lambda i: os.path.join(SCORE_DIR, f"task_{i}_chrombpnet_nobias.counts_scores.h5")
+    COUNTS_MODEL = lambda i: os.path.join(OUTDIR, f"models/task_{i}_nobias_counts.h5")
+    COUNTS_PREFIX = lambda i: os.path.join(SCORE_DIR, f"task_{i}_counts")   # own prefix: keeps s20's profile files
+    COUNTS_H5   = lambda i: COUNTS_PREFIX(i) + ".counts_scores.h5"
     DELTA_H5    = lambda i, j, kind: os.path.join(DELTA_DIR, f"delta_task{i}_minus_task{j}_{kind}.counts_scores.h5")
 
     for p in [REGIONS] + [TASK_MODEL(i) for i in range(NUM_TASKS)]:
@@ -148,14 +163,17 @@ def main():
 
     # Stage 1: counts DeepSHAP per task
     register_custom_objects()
+    tf.keras.utils.get_custom_objects()['SliceTask'] = SliceTask
     for i in range(NUM_TASKS):
         if os.path.exists(COUNTS_H5(i)):
             print(f"=== Task {i} ({args.samples[i]}): counts scores exist, skipping ===")
             continue
         print(f"=== Task {i} ({args.samples[i]}): counts contribution scores ===", flush=True)
+        if not os.path.exists(COUNTS_MODEL(i)):
+            save_counts_model(TASK_MODEL(i), COUNTS_MODEL(i))
         interpret.main(types.SimpleNamespace(
-            genome=GENOME, regions=REGIONS, model_h5=TASK_MODEL(i),
-            output_prefix=os.path.join(SCORE_DIR, f"task_{i}_chrombpnet_nobias"),
+            genome=GENOME, regions=REGIONS, model_h5=COUNTS_MODEL(i),
+            output_prefix=COUNTS_PREFIX(i),
             profile_or_counts=['counts'], debug_chr=None))
 
     # Stage 3: Δ tracks
