@@ -9,13 +9,15 @@ set -euo pipefail
 #   ARM=dl30 / dl100         larger mu: at mu = 10 the delta term is still only ~0.5% of the loss
 #   ARM=dl100s2 / dl100s3    mu = 100 replicates, seed 2 / 3 (warm-started from that seed's heads model; pair with A4)
 #   ARM=dl300 / dl1000       mu = 100 still rising: find where per-timepoint r starts to pay
+#   ARM=dl100os2 / dl100os3  mu = 100 (adopted) + top 25% differential training peaks drawn 2 / 3 times per epoch
 # Run from project root. ARM (required), GPU (default 2). Log: logs/s25_<tag>.log.
 ARM=${ARM:?set ARM, e.g. ARM=cw15}
 SAMPLES=("P8" "P14" "P21")
 declare -A ARM_ARGS=([cw15]="--counts-weight 15" [cw30]="--counts-weight 30"
                      [dl1]="--delta-loss 1" [dl3]="--delta-loss 3" [dl10]="--delta-loss 10"
                      [dl30]="--delta-loss 30" [dl100]="--delta-loss 100" [dl100s2]="--delta-loss 100 --seed 2" [dl100s3]="--delta-loss 100 --seed 3"
-                     [dl300]="--delta-loss 300" [dl1000]="--delta-loss 1000")
+                     [dl300]="--delta-loss 300" [dl1000]="--delta-loss 1000"
+                     [dl100os2]="--delta-loss 100 --oversample-diff 2" [dl100os3]="--delta-loss 100 --oversample-diff 3")
 TRAIN_MEM_LIMIT_MB=26624
 EVAL_MEM_LIMIT_MB=16384
 

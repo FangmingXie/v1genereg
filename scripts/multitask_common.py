@@ -49,7 +49,8 @@ assert set(TAG_PREFIX) == set(CONDITIONING_MODES)
 
 
 def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=False, seed=DEFAULT_SEED,
-                   fold=DEFAULT_FOLD, lr_decay=False, counts_weight=DEFAULT_COUNTS_WEIGHT, delta_loss=0.0):
+                   fold=DEFAULT_FOLD, lr_decay=False, counts_weight=DEFAULT_COUNTS_WEIGHT, delta_loss=0.0,
+                   oversample_diff=1):
     tag = TAG_PREFIX[conditioning] + "_" + "_".join(samples)
     if temporal_lam > 0.0:
         tag += f"_lam{temporal_lam:.2e}"
@@ -61,6 +62,8 @@ def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=F
         tag += f"_cw{counts_weight:g}"
     if delta_loss > 0.0:
         tag += f"_dl{delta_loss:g}"
+    if oversample_diff > 1:
+        tag += f"_os{oversample_diff}"
     if seed != DEFAULT_SEED:
         tag += f"_seed{seed}"
     if fold != DEFAULT_FOLD:
@@ -70,11 +73,12 @@ def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=F
 
 def tag_from_args(args):
     return make_model_tag(args.samples, args.conditioning, args.temporal_lam, args.warm_start, args.seed, args.fold,
-                          args.lr_decay, args.counts_weight, args.delta_loss)
+                          args.lr_decay, args.counts_weight, args.delta_loss, args.oversample_diff)
 
 
 def add_model_args(parser):
-    """--samples, --conditioning, --lambda, --warm-start, --seed, --fold, --lr-decay, --counts-weight, --delta-loss:
+    """--samples, --conditioning, --lambda, --warm-start, --seed, --fold, --lr-decay, --counts-weight, --delta-loss,
+    --oversample-diff:
     everything make_model_tag() needs."""
     parser.add_argument('--samples', nargs='+', required=True,
                         help='sample names in chronological order (one task each)')
@@ -95,6 +99,9 @@ def add_model_args(parser):
     parser.add_argument('--delta-loss', type=float, default=0.0,
                         help='weight mu of the difference loss: MSE of predicted vs observed log-count differences '
                              'between adjacent timepoints, on peaks only (plan 11 C1); default 0 (off)')
+    parser.add_argument('--oversample-diff', type=int, default=1,
+                        help='draw the top 25%% most differential training peaks this many times per epoch '
+                             '(plan 11 C1); default 1 (off)')
     return parser
 
 

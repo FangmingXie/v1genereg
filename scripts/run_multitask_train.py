@@ -54,6 +54,7 @@ WARM_START_EARLY_STOP = 2
 
 MAX_JITTER            = 500
 NEGATIVE_SAMPLING_RATIO = 0.1
+OVERSAMPLE_TOP_FRAC     = 0.25  # --oversample-diff: share of training peaks, by adjacent |delta log counts|, drawn more often
 
 NARROWPEAK_SCHEMA = ["chr", "start", "end", "1", "2", "3", "4", "5", "6", "summit"]
 
@@ -144,7 +145,7 @@ def load_regions(bed_file, mode, splits):
     return df[df['chr'].isin(splits[mode])]
 
 
-def make_generator(peak_regions, nonpeak_regions, mode, bw_files, delta_pairs):
+def make_generator(peak_regions, nonpeak_regions, mode, bw_files, delta_pairs, oversample_diff=1):
     is_train = (mode == 'train')
     return ChromBPNetBatchGenerator(
         peak_regions=peak_regions,
@@ -160,6 +161,8 @@ def make_generator(peak_regions, nonpeak_regions, mode, bw_files, delta_pairs):
         return_coords=False,
         shuffle_at_epoch_start=is_train,
         delta_pairs=delta_pairs,
+        oversample_diff=oversample_diff,
+        oversample_top_frac=OVERSAMPLE_TOP_FRAC,
     )
 
 
@@ -230,7 +233,7 @@ def main():
                                            random_state=TRAIN_PARAMS.seed)
 
     delta_pairs = adjacency if args.delta_loss > 0.0 else []
-    train_gen = make_generator(train_peaks, train_nonpeaks, 'train', BW_FILES, delta_pairs)
+    train_gen = make_generator(train_peaks, train_nonpeaks, 'train', BW_FILES, delta_pairs, args.oversample_diff)
     valid_gen = make_generator(valid_peaks, valid_nonpeaks, 'valid', BW_FILES, delta_pairs)
 
     if args.warm_start and not args.resume:
