@@ -43,12 +43,13 @@ def splits_file(fold):
 
 DEFAULT_SEED = 1234  # seed of the plan 05/07/10 models; other seeds add _seed{N} to the tag
 DEFAULT_FOLD = 0     # chromosome split of the plan 05/07/10 models; other folds add _fold{N} to the tag
+DEFAULT_COUNTS_WEIGHT = 7.1   # counts loss weight of every model before plan 11 C1; others add _cw{w} to the tag
 TAG_PREFIX = {'heads': 'multitask', 'film_all': 'multitask_filmall', 'film_output': 'multitask_filmout'}
 assert set(TAG_PREFIX) == set(CONDITIONING_MODES)
 
 
 def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=False, seed=DEFAULT_SEED,
-                   fold=DEFAULT_FOLD, lr_decay=False):
+                   fold=DEFAULT_FOLD, lr_decay=False, counts_weight=DEFAULT_COUNTS_WEIGHT):
     tag = TAG_PREFIX[conditioning] + "_" + "_".join(samples)
     if temporal_lam > 0.0:
         tag += f"_lam{temporal_lam:.2e}"
@@ -56,6 +57,8 @@ def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=F
         tag += "_warm"
     if lr_decay:
         tag += "_lrdecay"
+    if counts_weight != DEFAULT_COUNTS_WEIGHT:
+        tag += f"_cw{counts_weight:g}"
     if seed != DEFAULT_SEED:
         tag += f"_seed{seed}"
     if fold != DEFAULT_FOLD:
@@ -65,11 +68,12 @@ def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=F
 
 def tag_from_args(args):
     return make_model_tag(args.samples, args.conditioning, args.temporal_lam, args.warm_start, args.seed, args.fold,
-                          args.lr_decay)
+                          args.lr_decay, args.counts_weight)
 
 
 def add_model_args(parser):
-    """--samples, --conditioning, --lambda, --warm-start, --seed, --fold, --lr-decay: everything make_model_tag() needs."""
+    """--samples, --conditioning, --lambda, --warm-start, --seed, --fold, --lr-decay, --counts-weight: everything
+    make_model_tag() needs."""
     parser.add_argument('--samples', nargs='+', required=True,
                         help='sample names in chronological order (one task each)')
     parser.add_argument('--conditioning', choices=CONDITIONING_MODES, default='heads')
@@ -83,6 +87,9 @@ def add_model_args(parser):
     parser.add_argument('--lr-decay', action='store_true',
                         help='halve the learning rate when val loss stalls (plan 11 tier B); warm start still '
                              'loads the heads model trained without it')
+    parser.add_argument('--counts-weight', type=float, default=DEFAULT_COUNTS_WEIGHT,
+                        help=f'counts loss weight (default {DEFAULT_COUNTS_WEIGHT}; plan 11 C1); warm start still loads '
+                             'the heads model trained with the default')
     return parser
 
 

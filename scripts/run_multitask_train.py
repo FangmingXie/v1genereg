@@ -29,7 +29,7 @@ BIAS       = os.path.join(PROJECT_ROOT, "data/v1l23/bias_models/bias_model_l23/m
 MODEL_PARAMS = {
     'filters':               512,
     'n_dil_layers':          8,
-    'counts_loss_weight':    7.1,
+    'counts_loss_weight':    None,      # set from --counts-weight (multitask_common.DEFAULT_COUNTS_WEIGHT by default)
     'bias_model_path':       BIAS,
     'inputlen':              2114,
     'outputlen':             1000,
@@ -178,6 +178,7 @@ def main():
 
     # IMPORTANT: --samples must be in chronological order; adjacency is derived by index.
     adjacency = [(i, i + 1) for i in range(NUM_TASKS - 1)]
+    MODEL_PARAMS['counts_loss_weight']  = args.counts_weight
     MODEL_PARAMS['temporal_reg_lambda'] = args.temporal_lam
     MODEL_PARAMS['temporal_adjacency']  = adjacency
     MODEL_PARAMS['conditioning']        = args.conditioning
