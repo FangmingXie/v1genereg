@@ -49,7 +49,7 @@ assert set(TAG_PREFIX) == set(CONDITIONING_MODES)
 
 
 def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=False, seed=DEFAULT_SEED,
-                   fold=DEFAULT_FOLD, lr_decay=False, counts_weight=DEFAULT_COUNTS_WEIGHT):
+                   fold=DEFAULT_FOLD, lr_decay=False, counts_weight=DEFAULT_COUNTS_WEIGHT, delta_loss=0.0):
     tag = TAG_PREFIX[conditioning] + "_" + "_".join(samples)
     if temporal_lam > 0.0:
         tag += f"_lam{temporal_lam:.2e}"
@@ -59,6 +59,8 @@ def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=F
         tag += "_lrdecay"
     if counts_weight != DEFAULT_COUNTS_WEIGHT:
         tag += f"_cw{counts_weight:g}"
+    if delta_loss > 0.0:
+        tag += f"_dl{delta_loss:g}"
     if seed != DEFAULT_SEED:
         tag += f"_seed{seed}"
     if fold != DEFAULT_FOLD:
@@ -68,12 +70,12 @@ def make_model_tag(samples, conditioning='heads', temporal_lam=0.0, warm_start=F
 
 def tag_from_args(args):
     return make_model_tag(args.samples, args.conditioning, args.temporal_lam, args.warm_start, args.seed, args.fold,
-                          args.lr_decay, args.counts_weight)
+                          args.lr_decay, args.counts_weight, args.delta_loss)
 
 
 def add_model_args(parser):
-    """--samples, --conditioning, --lambda, --warm-start, --seed, --fold, --lr-decay, --counts-weight: everything
-    make_model_tag() needs."""
+    """--samples, --conditioning, --lambda, --warm-start, --seed, --fold, --lr-decay, --counts-weight, --delta-loss:
+    everything make_model_tag() needs."""
     parser.add_argument('--samples', nargs='+', required=True,
                         help='sample names in chronological order (one task each)')
     parser.add_argument('--conditioning', choices=CONDITIONING_MODES, default='heads')
@@ -90,6 +92,9 @@ def add_model_args(parser):
     parser.add_argument('--counts-weight', type=float, default=DEFAULT_COUNTS_WEIGHT,
                         help=f'counts loss weight (default {DEFAULT_COUNTS_WEIGHT}; plan 11 C1); warm start still loads '
                              'the heads model trained with the default')
+    parser.add_argument('--delta-loss', type=float, default=0.0,
+                        help='weight mu of the difference loss: MSE of predicted vs observed log-count differences '
+                             'between adjacent timepoints, on peaks only (plan 11 C1); default 0 (off)')
     return parser
 
 

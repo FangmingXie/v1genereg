@@ -4,11 +4,13 @@ set -euo pipefail
 # Plan 11 tier C1: one arm, 1 seed (1234), fold 0. Every arm is film_all warm-started (5 epochs) from the standard
 # seed-1234 heads model, then eval, cross-eval and FiLM diagnostics. Compared against the A4 film_all seeds and
 # the rerun noise (~0.01 delta r, plan 11 tier A results).
-#   ARM=cw15 / cw30   counts loss weight 15 / 30 (default 7.1)
+#   ARM=cw15 / cw30          counts loss weight 15 / 30 (default 7.1)
+#   ARM=dl1 / dl3 / dl10     difference loss, weight mu = 1 / 3 / 10 (adjacent pairs, peaks only)
 # Run from project root. ARM (required), GPU (default 2). Log: logs/s25_<tag>.log.
 ARM=${ARM:?set ARM, e.g. ARM=cw15}
 SAMPLES=("P8" "P14" "P21")
-declare -A ARM_ARGS=([cw15]="--counts-weight 15" [cw30]="--counts-weight 30")
+declare -A ARM_ARGS=([cw15]="--counts-weight 15" [cw30]="--counts-weight 30"
+                     [dl1]="--delta-loss 1" [dl3]="--delta-loss 3" [dl10]="--delta-loss 10")
 TRAIN_MEM_LIMIT_MB=26624
 EVAL_MEM_LIMIT_MB=16384
 

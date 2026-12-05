@@ -144,7 +144,7 @@ def load_regions(bed_file, mode, splits):
     return df[df['chr'].isin(splits[mode])]
 
 
-def make_generator(peak_regions, nonpeak_regions, mode, bw_files):
+def make_generator(peak_regions, nonpeak_regions, mode, bw_files, delta_pairs):
     is_train = (mode == 'train')
     return ChromBPNetBatchGenerator(
         peak_regions=peak_regions,
@@ -159,6 +159,7 @@ def make_generator(peak_regions, nonpeak_regions, mode, bw_files):
         add_revcomp=is_train,
         return_coords=False,
         shuffle_at_epoch_start=is_train,
+        delta_pairs=delta_pairs,
     )
 
 
@@ -179,6 +180,7 @@ def main():
     # IMPORTANT: --samples must be in chronological order; adjacency is derived by index.
     adjacency = [(i, i + 1) for i in range(NUM_TASKS - 1)]
     MODEL_PARAMS['counts_loss_weight']  = args.counts_weight
+    MODEL_PARAMS['delta_loss_weight']   = args.delta_loss
     MODEL_PARAMS['temporal_reg_lambda'] = args.temporal_lam
     MODEL_PARAMS['temporal_adjacency']  = adjacency
     MODEL_PARAMS['conditioning']        = args.conditioning
@@ -227,8 +229,9 @@ def main():
     valid_nonpeaks = valid_nonpeaks.sample(n=n_valid_nonpeaks, replace=False,
                                            random_state=TRAIN_PARAMS.seed)
 
-    train_gen = make_generator(train_peaks, train_nonpeaks, 'train', BW_FILES)
-    valid_gen = make_generator(valid_peaks, valid_nonpeaks, 'valid', BW_FILES)
+    delta_pairs = adjacency if args.delta_loss > 0.0 else []
+    train_gen = make_generator(train_peaks, train_nonpeaks, 'train', BW_FILES, delta_pairs)
+    valid_gen = make_generator(valid_peaks, valid_nonpeaks, 'valid', BW_FILES, delta_pairs)
 
     if args.warm_start and not args.resume:
         warm_start_from_heads(model, HEADS_H5, valid_gen[0][0], args.conditioning)
